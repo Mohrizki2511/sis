@@ -1,0 +1,73 @@
+name: Decompile SIS.exe
+
+on:
+  workflow_dispatch:
+    inputs:
+      exe_path:
+        description: "Path file exe di repo (root)"
+        required: false
+        default: "SIS.exe"
+  push:
+    paths:
+      - "*.exe"
+      - "*.dll"
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install ILSpy CLI
+        run: |
+          dotnet tool install -g ilspycmd
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Tentukan file input
+        id: vars
+        run: |
+          EXE="${{ github.event.inputs.exe_path }}"
+          if [ -z "$EXE" ]; then EXE="SIS.exe"; fi
+          if [ ! -f "$EXE" ]; then
+            echo "File $EXE tidak ditemukan"; exit 1
+          fi
+          echo "exe=$EXE" >> "$GITHUB_OUTPUT"
+
+      - name: Info assembly
+        run: |
+          file "${{ steps.vars.outputs.exe }}"
+          sha256sum "${{ steps.vars.outputs.exe }}"
+
+      - name: Dekompilasi ke proyek C# (.csproj + .cs)
+        run: |
+          mkdir -p output/project
+          # -p  : hasilkan struktur proyek lengkap (.csproj, form, resource)
+          # -r  : folder DLL pendukung (taruh di input/libs jika ada)
+          REFS=""
+          if [ -d input/libs ]; then REFS="-r input/libs"; fi
+          ilspycmd -p -o output/project $REFS "${{ steps.vars.outputs.exe }}"
+
+      - name: Dekompilasi ke IL (opsional, untuk pembanding)
+        run: |
+          mkdir -p output/il
+          ilspycmd -il "${{ steps.vars.outputs.exe }}" > output/il/SIS.il || true
+
+      - name: Ringkasan hasil
+        run: |
+          echo "### Hasil dekompilasi" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File .cs: $(find output/project -name '*.cs' | wc -l)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File resource: $(find output/project -name '*.resx' | wc -l)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload hasil sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIS-decompiled
+          path: output/
+          retention-days: 14
